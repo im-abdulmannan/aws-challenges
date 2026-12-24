@@ -15,11 +15,12 @@ export const SAFE_ENV = {
 
 // STEP 2: write the unsafe setups. Each one changes a single thing and must be refused for its own reason.
 export const scenarios = [
-  // YOUR TURN start
-  // HINT: { name: 'text for people', env: { VARIABLE: 'value' } }. Cover six different rules:
-  // HINT: a remote AWS_ENDPOINT_URL, a remote AWS_ENDPOINT_URL_S3, AWS_IGNORE_CONFIGURED_ENDPOINT_URLS,
-  // HINT: a key starting AKIA, an AWS_SESSION_TOKEN, and an AWS_PROFILE.
-  // YOUR TURN end
+  { name: 'a remote AWS_ENDPOINT_URL', env: { AWS_ENDPOINT_URL: 'https://example.com' } },
+  { name: 'a remote AWS_ENDPOINT_URL_S3', env: { AWS_ENDPOINT_URL_S3: 'https://example.com' } },
+  { name: 'AWS_IGNORE_CONFIGURED_ENDPOINT_URLS', env: { AWS_IGNORE_CONFIGURED_ENDPOINT_URLS: 'true' } },
+  { name: 'a key starting AKIA', env: { AWS_ACCESS_KEY_ID: 'AKIAIOSFODNN7EXAMPLE' } },
+  { name: 'an AWS_SESSION_TOKEN', env: { AWS_SESSION_TOKEN: 'token' } },
+  { name: 'an AWS_PROFILE', env: { AWS_PROFILE: 'profile' } },
 ];
 
 // STEP 3: run one scenario through the same function the guard uses.
