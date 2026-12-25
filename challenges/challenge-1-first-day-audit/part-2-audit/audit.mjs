@@ -24,28 +24,152 @@ export function checkRoot(rootFile = ROOT_FILE) {
 
 // STEP 3: the password policy. Missing is a finding. So is a weak one (under 14 characters, or a missing character type).
 export async function checkPasswordPolicy(iam) {
-  // YOUR TURN start
-  // HINT: GetAccountPasswordPolicyCommand throws NoSuchEntityException when there is no policy.
-  // HINT: the policy has MinimumPasswordLength and RequireSymbols, RequireNumbers, RequireUppercaseCharacters, RequireLowercaseCharacters.
-  // YOUR TURN end
+  try {
+    const { PasswordPolicy } = await iam.send(
+      new GetAccountPasswordPolicyCommand({})
+    );
+
+    const weak = PasswordPolicy.MinimumPasswordLength < 14;
+
+    const missingTypes = [
+      !PasswordPolicy.RequireSymbols,
+      !PasswordPolicy.RequireNumbers,
+      !PasswordPolicy.RequireUppercaseCharacters,
+      !PasswordPolicy.RequireLowercaseCharacters,
+    ].some(Boolean);
+
+    if (weak || missingTypes) {
+      return [
+        finding(
+          'IAM.7',
+          weak
+            ? 'Password policy under 14 characters'
+            : 'Password policy missing character types',
+          'account',
+          'Require at least 14 characters and all four character types'
+        ),
+      ];
+    }
+
+    return [];
+  } catch (error) {
+    if (missing(error)) {
+      return [
+        finding(
+          'IAM.7',
+          'Account has no password policy',
+          'account',
+          'Create a password policy requiring at least 14 characters and all four character types'
+        ),
+      ];
+    }
+    throw error;
+  }
 }
 
 // STEP 4: buckets that the whole internet can read. A bucket is public when its policy says so
 // and the bucket does not restrict public policies.
 export async function checkBuckets(s3) {
-  // YOUR TURN start
-  // HINT: GetBucketPolicyStatusCommand gives PolicyStatus.IsPublic (error NoSuchBucketPolicy means no policy).
-  // HINT: GetPublicAccessBlockCommand gives RestrictPublicBuckets (error NoSuchPublicAccessBlockConfiguration means none).
-  // YOUR TURN end
+  const { Buckets = [] } = await s3.send(
+    new ListBucketsCommand({})
+  );
+
+  const findings = [];
+
+  for (const bucket of Buckets) {
+    let isPublic = false;
+    let restrictPublicBuckets = false;
+
+    try {
+      const result = await s3.send(
+        new GetBucketPolicyStatusCommand({
+          Bucket: bucket.Name,
+        })
+      );
+
+      isPublic = result.PolicyStatus?.IsPublic ?? false;
+    } catch (error) {
+      if (error.name !== 'NoSuchBucketPolicy') throw error;
+    }
+
+    try {
+      const result = await s3.send(
+        new GetPublicAccessBlockCommand({
+          Bucket: bucket.Name,
+        })
+      );
+
+      restrictPublicBuckets =
+        result.PublicAccessBlockConfiguration?.RestrictPublicBuckets ?? false;
+    } catch (error) {
+      if (error.name !== 'NoSuchPublicAccessBlockConfiguration') throw error;
+    }
+
+    if (isPublic && !restrictPublicBuckets) {
+      findings.push(
+        finding(
+          'S3.2',
+          'Bucket is publicly accessible',
+          bucket.Name,
+          'Remove public bucket policy access or enable RestrictPublicBuckets'
+        )
+      );
+    }
+  }
+
+  return findings;
 }
 
 // STEP 5: active keys nobody uses. A key with no "last used" date has never been used.
 // minAgeDays is how old the idle time must be before it counts: 0 here, because the emulator's keys are new. 45 in a real account.
-export async function checkKeys(iam, { now = new Date(), minAgeDays = 0 } = {}) {
-  // YOUR TURN start
-  // HINT: ListUsersCommand, then ListAccessKeysCommand per user, then GetAccessKeyLastUsedCommand per active key.
-  // HINT: AccessKeyLastUsed.LastUsedDate is missing when the key was never used; then count from the key's CreateDate.
-  // YOUR TURN end
+export async function checkKeys(
+  iam,
+  { now = new Date(), minAgeDays = 0 } = {}
+) {
+  const { Users = [] } = await iam.send(
+    new ListUsersCommand({})
+  );
+
+  const findings = [];
+  const minAgeMs = minAgeDays * 86_400_000;
+
+  for (const user of Users) {
+    const { AccessKeyMetadata = [] } = await iam.send(
+      new ListAccessKeysCommand({
+        UserName: user.UserName,
+      })
+    );
+
+    for (let i = 0; i < AccessKeyMetadata.length; i++) {
+      const key = AccessKeyMetadata[i];
+
+      if (key.Status !== 'Active') continue;
+
+      const result = await iam.send(
+        new GetAccessKeyLastUsedCommand({
+          AccessKeyId: key.AccessKeyId,
+        })
+      );
+
+      const lastUsed = result.AccessKeyLastUsed?.LastUsedDate;
+      const referenceDate = lastUsed || key.CreateDate;
+
+      if (now.getTime() - referenceDate.getTime() < minAgeMs) {
+        continue;
+      }
+
+      findings.push(
+        finding(
+          'IAM.22',
+          'Active access key is unused',
+          `${user.UserName} (key ${i + 1} of ${AccessKeyMetadata.length})`,
+          'Deactivate and delete unused access keys; rotate credentials when necessary'
+        )
+      );
+    }
+  }
+
+  return findings;
 }
 
 // STEP 6: run all four checks and sort the findings so the report is the same every time.
