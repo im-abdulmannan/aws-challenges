@@ -91,8 +91,108 @@ function* statementsOf(document) {
 // returns { decision: 'Allow' | 'Deny', reason: 'allowed' | 'explicit-deny' | 'no-allow' | 'outside-boundary',
 //           matched: { policy, statement, sid } | null }   (policy: index in `policies`, or 'boundary')
 export function evaluate(request, policies, boundary = null) {
-  // YOUR TURN start
-  // HINT: loop over every statement of every policy and the boundary; a matching Deny returns first.
-  // HINT: then look for a matching Allow in the policies; then, if there is a boundary, one in the boundary.
-  // YOUR TURN end
+
+  // 1. Check Explicit Deny in identity policy
+  for (let i = 0; i < policies.length; i++) {
+    for (const { statement, index } of statementsOf(policies[i])) {
+      if (
+        statement.Effect === 'Deny' &&
+        statementMatches(statement, request)
+      ) {
+        return {
+          decision: 'Deny',
+          reason: 'explicit-deny',
+          matched: {
+            policy: i,
+            statement: index,
+            sid: statement.Sid ?? null
+          }
+        };
+      }
+    }
+  }
+
+
+  // 2. Check explicit deny in boundary
+  if (boundary) {
+    for (const { statement, index } of statementsOf(boundary)) {
+      if (
+        statement.Effect === 'Deny' &&
+        statementMatches(statement, request)
+      ) {
+        return {
+          decision: 'Deny',
+          reason: 'explicit-deny',
+          matched: {
+            policy: 'boundary',
+            statement: index,
+            sid: statement.Sid ?? null
+          }
+        };
+      }
+    }
+  }
+
+
+  // 3. Find allow in identity policy
+  let allowedBy = null;
+
+  for (let i = 0; i < policies.length; i++) {
+    for (const { statement, index } of statementsOf(policies[i])) {
+      if (
+        statement.Effect === 'Allow' &&
+        statementMatches(statement, request)
+      ) {
+        allowedBy = {
+          policy: i,
+          statement: index,
+          sid: statement.Sid ?? null
+        };
+        break;
+      }
+    }
+
+    if (allowedBy) break;
+  }
+
+
+  // 4. No identity policy allow
+  if (!allowedBy) {
+    return {
+      decision: 'Deny',
+      reason: 'no-allow',
+      matched: null
+    };
+  }
+
+  // 5. Check boundary permission
+  if (boundary) {
+    let boundaryAllowed = false;
+
+    for (const { statement, index } of statementsOf(boundary)) {
+      if (
+        statement.Effect === 'Allow' &&
+        statementMatches(statement, request)
+      ) {
+        boundaryAllowed = true;
+        break;
+      }
+    }
+
+    if (!boundaryAllowed) {
+      return {
+        decision: 'Deny',
+        reason: 'outside-boundary',
+        matched: null
+      };
+    }
+  }
+
+  // 6. Everything passed
+  return {
+    decision: 'Allow',
+    reason: 'allowed',
+    matched: allowedBy
+  };
+
 }

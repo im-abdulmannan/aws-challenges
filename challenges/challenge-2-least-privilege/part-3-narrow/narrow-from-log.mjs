@@ -16,18 +16,104 @@ export function loadLog(file = LOG_FILE) {
 // The policy Daftar started with: every action of five services, on every resource.
 export const widePolicy = {
   Version: '2012-10-17',
-  Statement: [{ Sid: 'Everything', Effect: 'Allow', Action: ['s3:*', 'sqs:*', 'dynamodb:*', 'secretsmanager:*', 'logs:*'], Resource: '*' }],
+  Statement: [
+    {
+      Sid: 'Everything',
+      Effect: 'Allow',
+      Action: ['s3:*', 'sqs:*', 'dynamodb:*', 'secretsmanager:*', 'logs:*'],
+      Resource: '*'
+    }
+  ],
 };
 
 // STEP 3: turn a log into a policy that allows exactly what happened (your turn).
 // Rule of thumb: one statement per set of resources. When 3 or more resources share a folder
 // (the part of the ARN before the last "/" or ":"), write the folder once with a /* or :* ending.
 export function narrow(events) {
-  // YOUR TURN start
-  // HINT: group the events by action, keeping the distinct resources of each action.
-  // HINT: collapse(resources) -> if 3 or more share a folder, use folder + '*'; otherwise list them.
-  // HINT: actions that end up with the same resource list can share one statement. Sort for a stable result.
-  // YOUR TURN end
+  // by action
+  const byAction = new Map();
+
+  for (const event of events) {
+    if (!byAction.has(event.action)) {
+      byAction.set(event.action, new Set());
+    }
+
+    byAction.get(event.action).add(event.resource);
+  }
+
+  // collapse resources for sharing folders
+  function collapse(resources) {
+    const groups = new Map();
+  
+    for (const resource of resources) {
+      const slash = resource.lastIndexOf('/');
+      const colon = resource.lastIndexOf(':');
+      const index = Math.max(slash, colon);
+  
+      if (index === -1) continue;
+  
+      const folder = resource.slice(0, index);
+      const separator = resource[index];
+  
+      const key = folder + separator;
+  
+      if (!groups.has(key)) {
+        groups.set(key, []);
+      }
+  
+      groups.get(key).push(resource);
+    }
+  
+    const result = [];
+  
+    for (const [folder, items] of groups) {
+      if (items.length >= 3) {
+        result.push(`${folder}*`);
+      } else {
+        result.push(...items);
+      }
+    }
+  
+    return [...new Set(result)].sort();
+  }
+
+  // collapse resources for every action
+  const actionGroups = new Map();
+
+  for (const [action, resources] of byAction) {
+    const collapsed = collapse([...resources]);
+    const key = JSON.stringify(collapsed);
+
+    if (!actionGroups.has(key)) {
+      actionGroups.set(key, {
+        actions: [],
+        resources: collapsed
+      });
+    }
+
+    actionGroups.get(key).actions.push(action);
+  }
+
+  // build finale IAM policy
+  const statements = [...actionGroups.values()]
+    .map(({ actions, resources }) => ({
+      Effect: 'Allow',
+      Action: actions.sort().length === 1
+        ? actions[0]
+        : actions.sort(),
+      Resource: resources.length === 1
+        ? resources[0]
+        : resources
+    }))
+    .sort((a, b) =>
+      JSON.stringify(a.Action).localeCompare(JSON.stringify(b.Action))
+    );
+
+  // STEP 5: Return the generated policy
+  return {
+    Version: '2012-10-17',
+    Statement: statements
+  };
 }
 
 // Requests the API never made. A good policy refuses them; the wide one allows most of them.
